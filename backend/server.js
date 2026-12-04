@@ -1386,9 +1386,10 @@ async function assertOpAllowed(op, session) {
   if (op.op === "upsert" && op.coll === "qualityInspections" && op.rec
     && (Object.prototype.hasOwnProperty.call(op.rec, "driAcknowledged") || Object.prototype.hasOwnProperty.call(op.rec, "driDisputed"))) {
     if (!session) { const e = new Error("Sign-in required"); e.status = 401; throw e; }
-    const existing = await mongoDb.collection("qualityInspections").findOne({ id: op.rec.id }, { projection: { projectId: 1, result: 1 } });
+    const existing = await mongoDb.collection("qualityInspections").findOne({ id: op.rec.id }, { projection: { projectId: 1, result: 1, linkedSnagId: 1 } });
     if (!existing) { const e = new Error("Inspection not found"); e.status = 404; throw e; }
     if (existing.result === "Pass") { const e = new Error("Only a Fail/Rework inspection can be acknowledged or disputed"); e.status = 400; throw e; }
+    if (!existing.linkedSnagId) { const e = new Error("This Fail/Rework hasn't been approved by the team leader yet — its snag hasn't been raised"); e.status = 400; throw e; }
     if (op.rec.driDisputed && !(op.rec.driAcknowledgedRemarks || "").trim()) { const e = new Error("Remarks are required to dispute a Fail/Rework"); e.status = 400; throw e; }
     if (!session.isAdmin) {
       const user = await mongoDb.collection("users").findOne({ id: session.userId }, { projection: { role: 1, projectIds: 1 } });
