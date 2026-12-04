@@ -60,11 +60,14 @@ async function uploadPdfToChannel(channelId, buffer, filename, title, initialCom
   return true;
 }
 
-/** Looks up `recipientEmail` on Slack, opens their DM, and sends the PDF there. */
+/** Looks up `recipientEmail` on Slack, opens their DM, and sends `buffer`
+ *  there as a file — any kind, not just PDFs (the name/implementation never
+ *  assumed a content type; used for backup deliveries too, see backups.js
+ *  buildBackupPayload + server.js's deliverBackup). */
 async function sendPdfToEmail(recipientEmail, buffer, filename, title, initialComment) {
-  if (!SLACK_BOT_TOKEN) { console.log("Weekly report Slack send skipped: SLACK_BOT_TOKEN not configured"); return false; }
+  if (!SLACK_BOT_TOKEN) { console.log("Slack file send skipped: SLACK_BOT_TOKEN not configured"); return false; }
   const userId = await slackUserIdByEmail(recipientEmail);
-  if (!userId) { console.log("Weekly report Slack send skipped: no Slack user found for", recipientEmail); return false; }
+  if (!userId) { console.log("Slack file send skipped: no Slack user found for", recipientEmail); return false; }
   const channelId = await openDm(userId);
   if (!channelId) return false;
   return uploadPdfToChannel(channelId, buffer, filename, title, initialComment);

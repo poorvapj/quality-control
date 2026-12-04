@@ -53,6 +53,7 @@ require("dotenv").config();
 
 const http = require("http");
 const zlib = require("zlib");
+const { sendPdfToEmail } = require("./weeklyReportSlack.js");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
@@ -2231,13 +2232,61 @@ async function resetDb(mode, actorUserId, opts) {
 /* ----------------------------------------------------------------- backups
    A `backups` document is a full point-in-time copy of every real
    collection's raw documents — including passwordHash/passwordSalt, so a
-   restore brings logins back working too. Kept in Mongo only; never sent to
-   a browser in that raw form (list/download strip password fields, same as
-   getState()). This exists because a demo-reset or bad op has genuinely
-   wiped this shared board multiple times this session with no way back. */
+   restore brings logins back working too. This exists because a demo-reset
+   or bad op has genuinely wiped this shared board multiple times this
+   session with no way back.
+
+   ONLY the pre-restore/pre-reset "safety backup" (takeSafetyBackup, below)
+   still writes the full data into Mongo — it has to be restorable in-app,
+   since it is itself the undo button for a destructive action someone is
+   about to take. Every other, routine backup (auto-traffic, scheduled, a
+   manual admin click) goes through deliverBackup() instead: built the same
+   way but sent to Slack as a file and NEVER written to Mongo in full, only
+   a tiny metadata record (see backups.js recordDeliveredManifest) so the
+   Backups page still lists it. Nothing ever pruned an old backup, and that
+   alone grew `backups`/`backupChunks` to ~450MB of a 512MB free-tier Atlas
+   cluster while real app data stayed under 50MB — this avoids that
+   recurring without deleting anything. */
 // Creation, size/duration logging, and the cheap listing live in backups.js.
 const createBackup = (createdBy) => backups.createBackup(mongoDb, COLLECTIONS, createdBy);
 const summarizeBackup = backups.summarizeBackup;
+
+const BACKUP_RECIPIENT_EMAILS = (process.env.BACKUP_RECIPIENT_EMAILS || process.env.BACKUP_ALERT_EMAILS || QC_REPORT_NOTIFY_EMAIL)
+  .split(",").map((e) => e.trim()).filter(Boolean);
+
+/* Builds a backup in memory, sends it to every BACKUP_RECIPIENT_EMAILS
+ * address as a Slack file (same mechanism the weekly QC report already
+ * uses), and records just its metadata — never the data itself — in Mongo.
+ * Returns the same {id, createdAt, ...} shape createBackup() does, so every
+ * existing caller (maybeAutoBackup, the scheduled route, the manual admin
+ * button) keeps working unchanged. */
+async function deliverBackup(createdBy) {
+  const doc = await backups.buildBackupPayload(mongoDb, COLLECTIONS, createdBy);
+  const counts = {};
+  for (const c of COLLECTIONS) counts[c] = doc.collections[c].length;
+  const json = JSON.stringify({ id: doc.id, createdAt: doc.createdAt, createdBy: doc.createdBy, collections: doc.collections, progress: doc.progress, events: doc.events });
+  const gz = zlib.gzipSync(Buffer.from(json, "utf8"));
+  const filename = `backup-${doc.id}.json.gz`;
+  const comment = `🗄️ Board backup ${doc.id} (by ${createdBy || "?"}) — ${(doc.sizeBytes / 1048576).toFixed(2)} MB, ${doc.events.length} audit events`;
+  let delivered = [];
+  if (SLACK_BOT_TOKEN) {
+    delivered = await Promise.all(BACKUP_RECIPIENT_EMAILS.map((email) =>
+      sendPdfToEmail(email, gz, filename, `Backup ${doc.id}`, comment).then((ok) => ({ email, ok }))
+    ));
+    const failed = delivered.filter((r) => !r.ok).map((r) => r.email);
+    if (failed.length) console.error(`[backup] ${doc.id}: Slack delivery failed for`, failed.join(", "));
+  } else {
+    console.warn(`[backup] ${doc.id}: SLACK_BOT_TOKEN not configured — backup was NOT delivered anywhere`);
+  }
+  const deliveredTo = delivered.filter((r) => r.ok).map((r) => r.email);
+  const manifest = {
+    id: doc.id, createdAt: doc.createdAt, createdBy: doc.createdBy,
+    format: 3, delivered: "slack", deliveredTo, counts, eventCount: doc.events.length, sizeBytes: doc.sizeBytes
+  };
+  await backups.recordDeliveredManifest(mongoDb, manifest);
+  console.log(`[backup] ${doc.id} by ${createdBy || "?"}: ${(doc.sizeBytes / 1048576).toFixed(2)} MB, delivered to [${deliveredTo.join(", ")}], build ${doc.buildMs} ms`);
+  return manifest;
+}
 
 /* Automatic, traffic-triggered backup — the "real" scheduled path
    (/api/backup/scheduled) depends on an external cron pinger, and nothing
@@ -2265,7 +2314,7 @@ function maybeAutoBackup() {
   (async () => {
     const [latest] = await mongoDb.collection("backups").find({}, { projection: { createdAt: 1 } }).sort({ createdAt: -1 }).limit(1).toArray();
     if (latest && now - latest.createdAt < AUTO_BACKUP_MIN_AGE_MS) return; // not due yet
-    const doc = await createBackup("auto-traffic");
+    const doc = await deliverBackup("auto-traffic");
     console.log(`[backup] automatic (traffic-triggered): ${doc.id}`);
   })()
     .catch((e) => reportBackupFailure("auto-traffic", e))
@@ -3011,7 +3060,7 @@ async function handleApi(req, res, urlPath) {
     if (!session) return sendJson(res, 401, { error: "Sign-in required" });
     if (!session.isAdmin) return sendJson(res, 403, { error: "Admin access required" });
     try {
-      const doc = await createBackup(session.userId);
+      const doc = await deliverBackup(session.userId);
       return sendJson(res, 200, summarizeBackup(doc));
     } catch (e) {
       await reportBackupFailure(session.userId, e);
@@ -3188,7 +3237,7 @@ async function handleApi(req, res, urlPath) {
     if (!secret) return sendJson(res, 501, { error: "BACKUP_CRON_SECRET is not configured" });
     if (!timingSafeStringEqual(req.headers["x-cron-secret"], secret)) return sendJson(res, 401, { error: "Invalid cron secret" });
     try {
-      const doc = await createBackup("scheduled");
+      const doc = await deliverBackup("scheduled");
       return sendJson(res, 200, summarizeBackup(doc));
     } catch (e) {
       await reportBackupFailure("scheduled", e);

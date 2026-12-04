@@ -41,6 +41,48 @@ class BackupTooLargeError extends Error {
   }
 }
 
+/* Gathers the same {collections, progress, events} shape createBackup()
+   does, WITHOUT writing anything to Mongo — used for every routine backup
+   (auto-traffic, scheduled, manual admin-triggered) now that those are
+   delivered via Slack instead of stored here. Nothing ever pruned an old
+   backup, so `backups`/`backupChunks` alone grew to ~450MB of a 512MB
+   free-tier Atlas cluster while the real app data stayed under 50MB — this
+   is how that's avoided for good, not by deleting, by never storing it
+   there in the first place. Only the pre-restore/pre-reset "safety backup"
+   (createBackup(), below) still writes to Mongo at all, and only so a bad
+   restore can be undone — see recordDeliveredManifest() for what DOES get
+   recorded about one of these for the Backups page's listing. */
+async function buildBackupPayload(db, collectionNames, createdBy) {
+  const t0 = Date.now();
+  const collections = {};
+  for (const c of collectionNames) {
+    collections[c] = await db.collection(c).find({}, { projection: { _id: 0 } }).toArray();
+  }
+  const progressDocs = await db.collection("progress").find({}).toArray();
+  const progress = {};
+  for (const p of progressDocs) { const { _id, ...rest } = p; progress[_id] = rest; }
+  const events = await db.collection("events").find({}, { projection: { _id: 0 } }).sort({ ts: 1 }).toArray();
+  const id = "BK-" + Date.now().toString(36).toUpperCase();
+  const createdAt = Date.now();
+  const doc = { id, createdAt, createdBy: createdBy || null, collections, progress, events };
+  doc.sizeBytes = BSON.calculateObjectSize(doc) + 32;
+  doc.buildMs = Date.now() - t0;
+  return doc;
+}
+
+/* A tiny, permanent record that a backup was taken and where it went —
+   NOT the backup data itself (no `collections`/`events`/chunks at all, so
+   this is a handful of bytes regardless of how big the real board is).
+   Lets the Backups page keep listing these like any other backup; trying
+   to actually restore one throws instead of silently "restoring" nothing
+   (see loadBackupDoc's format === 3 branch). */
+async function recordDeliveredManifest(db, { id, createdAt, createdBy, counts, eventCount, sizeBytes, deliveredTo }) {
+  await db.collection("backups").insertOne({
+    id, createdAt, createdBy: createdBy || null,
+    format: 3, delivered: "slack", deliveredTo, counts, eventCount, sizeBytes
+  });
+}
+
 /* Splits `rows` into sub-arrays whose BSON size each stay under roughly
    CHUNK_TARGET_BYTES. A single row bigger than that target still gets its own
    (oversized) chunk — correctness over neatness. Always returns at least one
@@ -142,6 +184,11 @@ async function createBackup(db, collectionNames, createdBy, log = console) {
 async function loadBackupDoc(db, id) {
   const manifest = await db.collection("backups").findOne({ id });
   if (!manifest) return null;
+  if (manifest.format === 3) {
+    const e = new Error("This backup was sent via Slack, not stored here — restore isn't available in-app for it. Check the Slack DM it was delivered to.");
+    e.status = 409;
+    throw e;
+  }
   if (manifest.format !== 2) return manifest; // format 1: already everything
   if (manifest.status !== "complete") {
     const e = new Error("This backup is still being written — try again in a moment.");
@@ -169,7 +216,8 @@ async function deleteBackup(db, id) {
 
 function summarizeBackup(doc) {
   const out = { id: doc.id, createdAt: doc.createdAt, createdBy: doc.createdBy };
-  if (doc.format === 2) {
+  if (doc.format === 3) out.delivered = doc.delivered;
+  if (doc.format === 2 || doc.format === 3) {
     out.counts = doc.counts || {};
     if (typeof doc.eventCount === "number") out.eventCount = doc.eventCount;
   } else {
@@ -209,6 +257,7 @@ async function listBackupSummaries(db) {
 }
 
 module.exports = {
-  createBackup, summarizeBackup, listBackupSummaries, loadBackupDoc, deleteBackup,
+  createBackup, buildBackupPayload, recordDeliveredManifest,
+  summarizeBackup, listBackupSummaries, loadBackupDoc, deleteBackup,
   BackupTooLargeError, DOC_LIMIT, WARN_BYTES, HARD_STOP_BYTES, CHUNK_TARGET_BYTES
 };
