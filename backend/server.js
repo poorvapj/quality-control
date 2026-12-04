@@ -2236,7 +2236,30 @@ async function resetDb(mode, actorUserId, opts) {
    getState()). This exists because a demo-reset or bad op has genuinely
    wiped this shared board multiple times this session with no way back. */
 // Creation, size/duration logging, and the cheap listing live in backups.js.
-const createBackup = (createdBy) => backups.createBackup(mongoDb, COLLECTIONS, createdBy);
+// Nothing ever deleted an old backup automatically — on an M0 cluster with
+// no compaction available, that let the `backups`/`backupChunks` collections
+// alone grow to ~450MB over a few weeks (most of the free tier's 512MB cap),
+// while the actual app data was under 50MB. Every createBackup() call now
+// prunes down to BACKUP_RETENTION_COUNT right after, so this can't recur.
+const BACKUP_RETENTION_COUNT = 10;
+async function pruneOldBackups() {
+  try {
+    const old = await mongoDb.collection("backups")
+      .find({ status: { $ne: "writing" } }, { projection: { id: 1 } })
+      .sort({ createdAt: -1 })
+      .skip(BACKUP_RETENTION_COUNT)
+      .toArray();
+    for (const b of old) await backups.deleteBackup(mongoDb, b.id);
+    if (old.length) console.log(`[backup] pruned ${old.length} backup(s) beyond the last ${BACKUP_RETENTION_COUNT}`);
+  } catch (e) {
+    console.error("pruneOldBackups failed:", e.message);
+  }
+}
+const createBackup = async (createdBy) => {
+  const doc = await backups.createBackup(mongoDb, COLLECTIONS, createdBy);
+  pruneOldBackups(); // fire-and-forget — never slow down the backup itself
+  return doc;
+};
 const summarizeBackup = backups.summarizeBackup;
 
 /* Automatic, traffic-triggered backup — the "real" scheduled path
