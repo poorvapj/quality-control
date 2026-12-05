@@ -82,6 +82,23 @@ const QC_INSPECTION_STAGE_ID = "STG-QC-INSPECTION";
 export default function QualityInspection() {
   const { data, currentUserId, myRole, apply, toast, me, reInspectQualityId, setReInspectQualityId, setActiveTab, ensureHeavy, isHeavyLoaded } = useApp();
   useEffect(() => { ensureHeavy(["qualityInspections"]); }, [ensureHeavy]);
+  // PROTOTYPE (qi-pagination-poc branch): while ensureHeavy()'s own full
+  // fetch is still in flight, paint the table with the 150 most recent real
+  // records instead of a blank/spinner-only screen — these are full
+  // documents (not trimmed), so every row action still works normally.
+  // Thrown away the moment the real full load lands (isHeavyLoaded flips
+  // true below), never a second source of truth.
+  const [previewInspections, setPreviewInspections] = useState<QI[] | null>(null);
+  useEffect(() => {
+    if (isHeavyLoaded(["qualityInspections"])) return;
+    let cancelled = false;
+    fetch(API_BASE + "/api/qi-recent?limit=150", { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((j) => { if (!cancelled && Array.isArray(j.records)) setPreviewInspections(j.records); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const { PHASE_GROUPS, PHASE_LOOKUP, QC_CHECKLISTS, WORK_TYPES, scopeOf, isFlatWise, requiresAreas, MULTI_FLOOR_WORK_TYPES, UNIT_FINAL_STAGES, LEGACY_PHASE_EQUIVALENT, phaseWorkType } = useChecklistDefs();
   const isAdmin = currentUserId === "U-ADMIN";
   const canCreate = isAdmin || hasModuleGrant(data, currentUserId, "qualityInspection", "create");
@@ -126,7 +143,12 @@ export default function QualityInspection() {
     return () => { cancelled = true; };
   }, []);
 
-  const inspections = coll(data, "qualityInspections").filter((i) => allowedProjectCodes.has(i.projectCode));
+  // PROTOTYPE (qi-pagination-poc): rows only — KPI stat tiles below stay
+  // gated on isHeavyLoaded exactly as before (a count over the preview's 150
+  // most recent records would be wrong), so they keep their own spinner
+  // until the real, complete fetch lands.
+  const inspectionSource = isHeavyLoaded(["qualityInspections"]) ? coll(data, "qualityInspections") : (previewInspections || []);
+  const inspections = inspectionSource.filter((i) => allowedProjectCodes.has(i.projectCode));
 
   // Admin only (the server enforces it too): permanently removes a wrongly
   // entered / test inspection together with the one snag it raised.

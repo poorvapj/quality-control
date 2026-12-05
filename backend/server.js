@@ -2654,6 +2654,24 @@ async function handleApi(req, res, urlPath) {
   if (req.method === "GET" && urlPath === "/api/rev") {
     return sendJson(res, 200, { rev: await getRev() });
   }
+  // A quick "most recent N" slice of a heavy collection, for a page to paint
+  // rows immediately instead of waiting on ensureHeavy()'s own full-collection
+  // fetch. Returns the SAME full documents (no fields trimmed) — just fewer
+  // of them — so anything the page does with a row (approve, re-inspect,
+  // view photos) works identically on a preview row. The full fetch still
+  // runs in parallel and replaces this once it lands; this is purely a
+  // perceived-speed head start, never a second source of truth.
+  if (req.method === "GET" && urlPath === "/api/qi-recent") {
+    if (!getSession(req)) return sendJson(res, 401, { error: "Sign-in required" });
+    const params = new URL(req.url, "http://localhost").searchParams;
+    const limit = Math.min(Math.max(Number(params.get("limit")) || 150, 1), 500);
+    const records = await mongoDb.collection("qualityInspections")
+      .find({}, { projection: { _id: 0 } })
+      .sort({ inspectionDate: -1 })
+      .limit(limit)
+      .toArray();
+    return sendJson(res, 200, { rev: await getRev(), records });
+  }
   if (req.method === "GET" && urlPath === "/api/state") {
     // The full board snapshot is the largest response this API ever sends
     // (thousands of units/progress/events records) — gzip it when the
