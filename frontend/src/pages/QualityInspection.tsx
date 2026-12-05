@@ -7,6 +7,7 @@ import { coll, myProjects, projectFloors, floorUnits, byId } from "../shared/rul
 import { nextId, makeTempId, displayId } from "../shared/helpers";
 import { buildEventOp } from "../shared/eventLog";
 import { thumbUrl } from "../shared/photoThumb";
+import { viewPhoto } from "../shared/photoViewer";
 import { hasModuleGrant } from "../shared/permissionMatrix";
 import NavIcon from "../components/NavIcon";
 import SearchDropdown from "../components/SearchDropdown";
@@ -680,7 +681,7 @@ function FloorHistoryPanel({
             return (
               <Card key={insp.id} className="!p-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="text-[12.5px] font-semibold">{insp.inspectionDate} {insp.workType ? `· ${insp.workType}` : ""}{insp.itemDescription ? ` · ${insp.itemDescription}` : ""}</div>
+                  <div className="text-[12.5px] font-semibold">{insp.inspectionDate}{insp.unitName ? ` · ${insp.unitName}` : ""} {insp.workType ? `· ${insp.workType}` : ""}{insp.itemDescription ? ` · ${insp.itemDescription}` : ""}</div>
                   <Badge color={insp.result === "Pass" ? "green" : insp.result === "Fail" ? "red" : "amber"}>{insp.result}</Badge>
                 </div>
                 {insp.reInspectionOf && <div className="text-[11px] text-[var(--text-muted)] mt-1">Re-inspection of {insp.reInspectionOf}</div>}
@@ -707,7 +708,13 @@ function FloorHistoryPanel({
                 {insp.remarks && <div className="text-[12px] mt-1.5">{insp.remarks}</div>}
                 {insp.photos?.length > 0 && (
                   <div className="flex gap-1.5 mt-2 flex-wrap">
-                    {insp.photos.map((p, idx) => <img key={idx} src={thumbUrl(p.url)} className="w-14 h-14 object-cover rounded-radius-sm border border-[var(--border)]" />)}
+                    {insp.photos.map((p, idx) => (
+                      <img
+                        key={idx} src={thumbUrl(p.url)} alt=""
+                        onClick={() => viewPhoto(p.url, insp.photos!.map((x) => x.url))}
+                        className="w-14 h-14 object-cover rounded-radius-sm border border-[var(--border)] cursor-pointer"
+                      />
+                    ))}
                   </div>
                 )}
                 {snag && (

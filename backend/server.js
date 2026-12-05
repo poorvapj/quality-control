@@ -1279,7 +1279,16 @@ async function applyApprovalRules(op, session) {
       mongoDb.collection("users").find({}, { projection: { _id: 0, id: 1, name: 1, teamId: 1 } }).toArray(),
       mongoDb.collection("teams").find({}, { projection: { _id: 0, id: 1, leaderId: 1 } }).toArray()
     ]);
-    const approval = deriveApprovalOnCreate({ creatorId: session.userId, users, teams });
+    let approval = deriveApprovalOnCreate({ creatorId: session.userId, users, teams });
+    // A re-inspection always needs a human decision before it can close the
+    // original's Snag — Pass or Fail makes no difference. Without this, a
+    // re-inspection created by someone who happens to need no approval (a
+    // team leader, an admin, or anyone not yet on a team) would otherwise
+    // auto-close the original Snag with nobody ever deciding anything.
+    if (!approval && op.coll === "qualityInspections" && op.rec.reInspectionOf) {
+      const admin = users.find((u) => u.id === ADMIN_USER_ID);
+      approval = { status: "pending", approverUserId: ADMIN_USER_ID, approverName: (admin && admin.name) || "Admin" };
+    }
     if (approval) { op.rec.approval = approval; op._notifyApprovalRequest = op.coll; } else delete op.rec.approval;
     return;
   }

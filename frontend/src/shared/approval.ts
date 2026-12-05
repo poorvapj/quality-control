@@ -67,7 +67,10 @@ export function effectiveApproval(data: BoardData | null, r: Rec): Approval | un
 export function canDecide(data: BoardData | null, userId: string | null, r: Rec): boolean {
   const a = effectiveApproval(data, r);
   if (!userId || a?.status !== "pending") return false;
-  if (userId === creatorOf(r)) return false;
+  // Self-approval is normally blocked — except when the creator IS the Admin
+  // account (a re-inspection Admin submitted directly): nobody else exists
+  // to approve it, so it must go through.
+  if (userId === creatorOf(r) && creatorOf(r) !== "U-ADMIN") return false;
   return userId === "U-ADMIN" || userId === a.approverUserId;
 }
 

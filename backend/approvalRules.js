@@ -70,7 +70,10 @@ function resolveApprovalOnUpdate({ existing, incoming, session, creatorId, now, 
 
   const isApprover = !!session && (session.isAdmin || session.userId === approverId);
   if (!isApprover) return { ok: false, status: 403, error: "Only this person's team leader can approve or reject it" };
-  if (session.userId === creatorId) return { ok: false, status: 403, error: "You can't approve your own work" };
+  // Self-approval is normally blocked — except when the creator IS the Admin
+  // account itself (a re-inspection Admin submitted directly): there is no
+  // one above Admin to approve it instead, so it must be allowed through.
+  if (session.userId === creatorId && creatorId !== "U-ADMIN") return { ok: false, status: 403, error: "You can't approve your own work" };
 
   const remark = typeof wanted.remark === "string" ? wanted.remark.trim().slice(0, MAX_REMARK) : "";
   if (wanted.status === "rejected" && !remark) return { ok: false, status: 400, error: "A remark is required when rejecting" };

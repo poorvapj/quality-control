@@ -191,6 +191,11 @@ function RecordDetails({ collName, rec, decidable }: { collName: ApprovalColl; r
     const correctiveActionPhotos = (linkedSnag?.photos || []).filter(
       (p: any) => !(rec.photos || []).some((rp: any) => rp.url === p.url)
     );
+    // Quality's own re-inspection is a SEPARATE record (reInspectionOf ->
+    // this one's id), not photos on the snag — surfaced here too so a
+    // reviewer sees the actual re-check evidence, not just the corrective
+    // work photos from Execution.
+    const reInspections = (coll(data, "qualityInspections") as any[]).filter((i) => i.reInspectionOf === rec.id);
     return (
       <>
         <Detail label="Project">{rec.projectCode} — {rec.projectName}</Detail>
@@ -229,6 +234,16 @@ function RecordDetails({ collName, rec, decidable }: { collName: ApprovalColl; r
           <Detail label="Closed">{refLabel(data, "users", linkedSnag.closedBy)} · {new Date(linkedSnag.closedAt).toLocaleString()}</Detail>
         )}
         <Photos photos={correctiveActionPhotos} label="Corrective-action photos" />
+        {reInspections.map((ri) => (
+          <React.Fragment key={ri.id}>
+            <Detail label={`Re-inspection · ${ri.inspectionDate}`}>
+              <b style={{ color: ri.result === "Pass" ? "#16a34a" : ri.result === "Fail" ? "#dc2626" : "#d97706" }}>{ri.result}</b>
+              {ri.inspectorName ? ` · ${ri.inspectorName}` : ""}
+            </Detail>
+            {ri.remarks && <Detail label="Re-inspection remarks">{ri.remarks}</Detail>}
+            <Photos photos={ri.photos} label="Re-inspection photos" />
+          </React.Fragment>
+        ))}
       </>
     );
   }
