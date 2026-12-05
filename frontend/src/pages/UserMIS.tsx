@@ -7,7 +7,15 @@ import MobileFilterBar from "../components/MobileFilterBar";
 import Card from "../ui/tw/Card";
 import Table, { TableRow, TableCell } from "../ui/tw/Table";
 import { downloadMisReportPdf } from "../components/MisReportPdfDocument";
-import type { Assignment, Snag, User, QualityInspection } from "../types";
+import { APPROVAL_COLLS, effectiveApproval } from "../shared/approval";
+import type { Assignment, Snag, User, QualityInspection, BoardData, SlaQueueKey } from "../types";
+
+const APPROVAL_QUEUE_KEY: Record<typeof APPROVAL_COLLS[number], SlaQueueKey> = {
+  qualityInspections: "qualityInspectionApproval",
+  materialMeasurements: "materialMeasurementApproval",
+  workMeasurements: "workMeasurementApproval"
+};
+const DEFAULT_APPROVAL_SLA_HOURS = 48;
 
 function startOfWeek(d: Date): Date {
   const x = new Date(d);
@@ -84,9 +92,16 @@ interface UserStats {
  *  passing re-inspection, due by the corrective action's own target date.
  *  Each is counted once against its ORIGINAL inspection (a later re-fail on
  *  the same item doesn't add a second planned entry) and is "done" the
- *  moment any later record re-inspects it with a Pass. */
+ *  moment any later record re-inspects it with a Pass.
+ *
+ *  A team leader has no assignments/snags/inspections of their own either —
+ *  their pending work is every QI/material/work-measurement record waiting
+ *  on THEIR approval decision, due by that queue's own SLA Timeline hours
+ *  (Masters ▸ SLA Timeline), same source RoleDashboard/DriDashboard read for
+ *  "overdue". Already-decided records count as "done" at their decidedAt. */
 function computeUserStats(
   u: User, teamName: string, assignments: Assignment[], snags: Snag[], qiRecords: QualityInspection[],
+  data: BoardData | null, slaHoursByQueue: Record<SlaQueueKey, number>,
   projectIds: string[], fromTs: number, toTs: number, now: number
 ): UserStats {
   const allAssignments = assignments.filter((a) => a.assignedTo === u.id && projectIds.includes(a.projectId) && a.dueAt && a.dueAt >= fromTs && a.dueAt <= toTs);
@@ -99,10 +114,25 @@ function computeUserStats(
       return { dueAt, assignedAt: r.createdAt, doneAt: passRecheck ? passRecheck.createdAt : null };
     })
     .filter((x) => x.dueAt && x.dueAt >= fromTs && x.dueAt <= toTs);
+
+  const approvalItems: { dueAt: number; assignedAt: number; doneAt: number | null }[] = [];
+  for (const c of APPROVAL_COLLS) {
+    for (const r of coll(data, c) as any[]) {
+      if (!projectIds.includes(r.projectId)) continue;
+      const a = effectiveApproval(data, r);
+      if (!a || a.approverUserId !== u.id) continue;
+      const slaHours = slaHoursByQueue[APPROVAL_QUEUE_KEY[c]] ?? DEFAULT_APPROVAL_SLA_HOURS;
+      const dueAt = r.createdAt + slaHours * 60 * 60 * 1000;
+      if (dueAt < fromTs || dueAt > toTs) continue;
+      approvalItems.push({ dueAt, assignedAt: r.createdAt, doneAt: a.status !== "pending" ? (a.decidedAt || null) : null });
+    }
+  }
+
   const planned = [
     ...allAssignments.map((a) => ({ dueAt: a.dueAt as number, assignedAt: a.assignedAt, doneAt: a.status === "Done" ? a.doneAt : null })),
     ...allSnags.map((s) => ({ dueAt: s.dueAt as number, assignedAt: s.raisedAt, doneAt: s.status === "Closed" ? (s.closedAt || s.resolvedAt) : null })),
-    ...reinspectItems
+    ...reinspectItems,
+    ...approvalItems
   ];
 
   const done = planned.filter((x) => x.doneAt);
@@ -161,6 +191,12 @@ export default function UserMIS() {
   const assignments = coll(data, "assignments");
   const snags = coll(data, "snags");
   const qualityInspections = coll(data, "qualityInspections");
+  const slaTimelineRows = coll(data, "slaTimelines");
+  const slaHoursByQueue = useMemo(() => {
+    const m: Record<string, number> = {};
+    for (const r of slaTimelineRows) if (r.active !== false) m[r.queueKey] = r.hours;
+    return m as Record<SlaQueueKey, number>;
+  }, [slaTimelineRows]);
 
   const [fRole, setFRole] = useState("");
   const [q, setQ] = useState("");
@@ -187,10 +223,10 @@ export default function UserMIS() {
 
   const rows = useMemo(() => {
     return filteredUsers
-      .map((u) => computeUserStats(u, teamNameOf(u), assignments, snags, qualityInspections, projectIds, fromTs, toTs, now))
+      .map((u) => computeUserStats(u, teamNameOf(u), assignments, snags, qualityInspections, data, slaHoursByQueue, projectIds, fromTs, toTs, now))
       .sort((a, b) => b.planned - a.planned);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredUsers, assignments, snags, qualityInspections, projectIds, fromTs, toTs]);
+  }, [filteredUsers, assignments, snags, qualityInspections, data, slaHoursByQueue, projectIds, fromTs, toTs]);
 
   const summary = useMemo(() => {
     const planned = rows.reduce((s, r) => s + r.planned, 0);
@@ -212,11 +248,11 @@ export default function UserMIS() {
     if (!buckets.length) return [];
     return filteredUsers.map((u) => {
       const tn = teamNameOf(u);
-      const perBucket = buckets.map((b) => computeUserStats(u, tn, assignments, snags, qualityInspections, projectIds, b.fromTs, b.toTs, now));
+      const perBucket = buckets.map((b) => computeUserStats(u, tn, assignments, snags, qualityInspections, data, slaHoursByQueue, projectIds, b.fromTs, b.toTs, now));
       return { user: u, teamName: tn, perBucket };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredUsers, buckets, assignments, snags, qualityInspections, projectIds]);
+  }, [filteredUsers, buckets, assignments, snags, qualityInspections, data, slaHoursByQueue, projectIds]);
 
   function exportPdf() {
     const periodLabel = periodMode === "custom" ? `${fromDate} to ${toDate}` : `Last ${lastN} ${periodMode === "weekly" ? "Weeks" : "Months"}`;
