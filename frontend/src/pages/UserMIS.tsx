@@ -7,7 +7,7 @@ import MobileFilterBar from "../components/MobileFilterBar";
 import Card from "../ui/tw/Card";
 import Table, { TableRow, TableCell } from "../ui/tw/Table";
 import { downloadMisReportPdf } from "../components/MisReportPdfDocument";
-import type { Assignment, Snag, User } from "../types";
+import type { Assignment, Snag, User, QualityInspection } from "../types";
 
 function startOfWeek(d: Date): Date {
   const x = new Date(d);
@@ -77,16 +77,32 @@ interface UserStats {
 
 /** Per-user "planned vs actual" for one user over one [fromTs,toTs] window —
  *  "Planned" = assignments + snags whose due date falls inside the window,
- *  the same items every other overdue/SLA computation in the app reads. */
+ *  the same items every other overdue/SLA computation in the app reads.
+ *
+ *  A Quality inspector has no assignments/snags assigned TO them though —
+ *  their own pending work is their Fail/Rework inspections still awaiting a
+ *  passing re-inspection, due by the corrective action's own target date.
+ *  Each is counted once against its ORIGINAL inspection (a later re-fail on
+ *  the same item doesn't add a second planned entry) and is "done" the
+ *  moment any later record re-inspects it with a Pass. */
 function computeUserStats(
-  u: User, teamName: string, assignments: Assignment[], snags: Snag[],
+  u: User, teamName: string, assignments: Assignment[], snags: Snag[], qiRecords: QualityInspection[],
   projectIds: string[], fromTs: number, toTs: number, now: number
 ): UserStats {
   const allAssignments = assignments.filter((a) => a.assignedTo === u.id && projectIds.includes(a.projectId) && a.dueAt && a.dueAt >= fromTs && a.dueAt <= toTs);
   const allSnags = snags.filter((s) => s.assignedTo === u.id && projectIds.includes(s.projectId) && s.dueAt && s.dueAt >= fromTs && s.dueAt <= toTs);
+  const myFails = qiRecords.filter((r) => r.inspectorUserId === u.id && projectIds.includes(r.projectId) && r.result !== "Pass");
+  const reinspectItems = myFails
+    .map((r) => {
+      const dueAt = r.correctiveAction?.targetDate ? new Date(r.correctiveAction.targetDate).getTime() : r.createdAt;
+      const passRecheck = qiRecords.find((x) => x.reInspectionOf === r.id && x.result === "Pass");
+      return { dueAt, assignedAt: r.createdAt, doneAt: passRecheck ? passRecheck.createdAt : null };
+    })
+    .filter((x) => x.dueAt && x.dueAt >= fromTs && x.dueAt <= toTs);
   const planned = [
     ...allAssignments.map((a) => ({ dueAt: a.dueAt as number, assignedAt: a.assignedAt, doneAt: a.status === "Done" ? a.doneAt : null })),
-    ...allSnags.map((s) => ({ dueAt: s.dueAt as number, assignedAt: s.raisedAt, doneAt: s.status === "Closed" ? (s.closedAt || s.resolvedAt) : null }))
+    ...allSnags.map((s) => ({ dueAt: s.dueAt as number, assignedAt: s.raisedAt, doneAt: s.status === "Closed" ? (s.closedAt || s.resolvedAt) : null })),
+    ...reinspectItems
   ];
 
   const done = planned.filter((x) => x.doneAt);
@@ -144,6 +160,7 @@ export default function UserMIS() {
   const teams = coll(data, "teams");
   const assignments = coll(data, "assignments");
   const snags = coll(data, "snags");
+  const qualityInspections = coll(data, "qualityInspections");
 
   const [fRole, setFRole] = useState("");
   const [q, setQ] = useState("");
@@ -170,10 +187,10 @@ export default function UserMIS() {
 
   const rows = useMemo(() => {
     return filteredUsers
-      .map((u) => computeUserStats(u, teamNameOf(u), assignments, snags, projectIds, fromTs, toTs, now))
+      .map((u) => computeUserStats(u, teamNameOf(u), assignments, snags, qualityInspections, projectIds, fromTs, toTs, now))
       .sort((a, b) => b.planned - a.planned);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredUsers, assignments, snags, projectIds, fromTs, toTs]);
+  }, [filteredUsers, assignments, snags, qualityInspections, projectIds, fromTs, toTs]);
 
   const summary = useMemo(() => {
     const planned = rows.reduce((s, r) => s + r.planned, 0);
@@ -195,11 +212,11 @@ export default function UserMIS() {
     if (!buckets.length) return [];
     return filteredUsers.map((u) => {
       const tn = teamNameOf(u);
-      const perBucket = buckets.map((b) => computeUserStats(u, tn, assignments, snags, projectIds, b.fromTs, b.toTs, now));
+      const perBucket = buckets.map((b) => computeUserStats(u, tn, assignments, snags, qualityInspections, projectIds, b.fromTs, b.toTs, now));
       return { user: u, teamName: tn, perBucket };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredUsers, buckets, assignments, snags, projectIds]);
+  }, [filteredUsers, buckets, assignments, snags, qualityInspections, projectIds]);
 
   function exportPdf() {
     const periodLabel = periodMode === "custom" ? `${fromDate} to ${toDate}` : `Last ${lastN} ${periodMode === "weekly" ? "Weeks" : "Months"}`;
