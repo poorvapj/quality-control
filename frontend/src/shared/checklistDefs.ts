@@ -33,13 +33,15 @@ const FALLBACK_STANDALONE: Record<string, string[]> = {
     "Reinforcement steel: verify bar diameter, number, spacing, lap/development length, anchorage, and stirrup spacing.",
     "Concrete cover: check specified cover blocks and required clear cover on all sides.",
     "Shuttering/formwork: verify dimensions, line, level, verticality, rigidity, joints, cleanliness, and application of release agent.",
-    "Plumb: check column verticality before concreting and recheck as required."
+    "Plumb: check column verticality before concreting and recheck as required.",
+    "After de-shuttering: check for honeycombing, surface finish, dimensions, and verticality."
   ],
   "R.C.C. Slab Inspection": [
     "Shuttering check: verify slab level, thickness, dimensions, support/props, stability, tight joints, and cleanliness.",
     "Reinforcement steel: check bar diameter, spacing, top and bottom reinforcement, extra bars, laps, anchorage, and openings as per drawings.",
     "Cover and embedded services: verify cover blocks, electrical conduits, sleeves, and other inserts do not displace reinforcement.",
-    "Pre-pour approval: confirm inspection clearance, concrete grade, pour sequence, access, and curing arrangements."
+    "Pre-pour approval: confirm inspection clearance, concrete grade, pour sequence, access, and curing arrangements.",
+    "After formwork removal: check for honeycombing, surface finish, dimensions, level, and camber."
   ],
   "Tile Work Inspection": [
     "Floor level and slope: verify finished levels and required slope toward floor traps/drains in wet areas.",
