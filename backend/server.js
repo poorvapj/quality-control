@@ -2313,7 +2313,7 @@ async function deliverBackup(createdBy) {
    AUTO_BACKUP_CHECK_MIN_GAP_MS keeps this to one cheap Mongo read per
    10 minutes of traffic, not per request. */
 const AUTO_BACKUP_CHECK_MIN_GAP_MS = 10 * 60 * 1000;
-const AUTO_BACKUP_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+const AUTO_BACKUP_MIN_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 let lastAutoBackupCheckAt = 0;
 let autoBackupInFlight = false;
 function maybeAutoBackup() {
