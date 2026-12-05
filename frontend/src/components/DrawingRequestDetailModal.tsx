@@ -370,14 +370,14 @@ export default function DrawingRequestDetailModal({ dr, onClose }: { dr: Drawing
             </Field>
 
             <Field><div style={label}>Project</div><div style={value}>{dr.projectName || refLabel(data, "projects", dr.projectId)}</div></Field>
-            <Field><div style={label}>Drawing Type</div><div style={value}>{dr.drawingType}</div></Field>
+            <Field><div style={label}>Drawing Type</div><div style={value}>{dr.drawingType === "Other" && dr.drawingTypeOther ? dr.drawingTypeOther : dr.drawingType}</div></Field>
 
             <Field full>
               <div style={label}>Drawing Description</div>
               <div style={value}>{dr.description}</div>
             </Field>
 
-            <Field><div style={label}>Source</div><div style={dr.source ? value : empty}>{dr.source || "—"}</div></Field>
+            <Field><div style={label}>Source</div><div style={dr.source ? value : empty}>{(dr.source === "Other" && dr.sourceOther ? dr.sourceOther : dr.source) || "—"}</div></Field>
             <Field><div style={label}>Requested By (DRI)</div><div style={value}>{dr.requesterName}</div></Field>
 
             <Field><div style={label}>Request Date</div><div style={value}>{fmtDT(dr.createdAt)}</div></Field>

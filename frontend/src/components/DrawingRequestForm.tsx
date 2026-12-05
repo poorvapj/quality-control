@@ -29,7 +29,9 @@ export default function DrawingRequestForm({
   const [projectId, setProjectId] = useState(editRecord?.projectId || "");
   const [description, setDescription] = useState(editRecord?.description || "");
   const [drawingType, setDrawingType] = useState<DrawingType | "">(editRecord?.drawingType || "");
+  const [drawingTypeOther, setDrawingTypeOther] = useState(editRecord?.drawingTypeOther || "");
   const [source, setSource] = useState<DrawingSource | "">(editRecord?.source || "");
+  const [sourceOther, setSourceOther] = useState(editRecord?.sourceOther || "");
   const [requestedPriority, setRequestedPriority] = useState<DrawingPriority | "">(editRecord?.requestedPriority || "");
   const [requesterName, setRequesterName] = useState(editRecord?.requesterName || "");
   const [saving, setSaving] = useState(false);
@@ -38,15 +40,21 @@ export default function DrawingRequestForm({
     if (!projectId) { toast("Pick a project"); return; }
     if (!description.trim()) { toast("Drawing description is required"); return; }
     if (!drawingType) { toast("Pick a drawing type"); return; }
+    if (drawingType === "Other" && !drawingTypeOther.trim()) { toast("Please specify the drawing type"); return; }
+    if (source === "Other" && !sourceOther.trim()) { toast("Please specify the source"); return; }
     if (!requesterName.trim()) { toast("Requester name is required"); return; }
     setSaving(true);
+    const otherFields = {
+      drawingTypeOther: drawingType === "Other" ? drawingTypeOther.trim() : "",
+      sourceOther: source === "Other" ? sourceOther.trim() : ""
+    };
     if (editRecord) {
       // Only the basic ticket details are editable here — reviewStatus, reviewHistory,
       // files and stage assignment are never touched, so the workflow stays append-only.
       const projectName = coll(data, "projects").find((p) => p.id === projectId)?.name || "";
       const synced = await apply([{
         op: "upsert", coll: "drawingRequests",
-        rec: { id: editRecord.id, projectId, projectName, description: description.trim(), drawingType, source, requesterName: requesterName.trim(), requestedPriority }
+        rec: { id: editRecord.id, projectId, projectName, description: description.trim(), drawingType, source, requesterName: requesterName.trim(), requestedPriority, ...otherFields }
       }]);
       setSaving(false);
       toast(synced ? "Drawing request updated" : "Saved on this device — will finish submitting once you're back online");
@@ -54,7 +62,7 @@ export default function DrawingRequestForm({
       return;
     }
     const ticketNo = await createDrawingRequest({
-      projectId, description: description.trim(), drawingType, source, requesterName: requesterName.trim(), isPublic, requestedPriority
+      projectId, description: description.trim(), drawingType, source, requesterName: requesterName.trim(), isPublic, requestedPriority, ...otherFields
     });
     setSaving(false);
     onDone(ticketNo!);
@@ -77,11 +85,25 @@ export default function DrawingRequestForm({
         value={drawingType} onChange={(v) => setDrawingType(v as DrawingType)}
         options={DRAWING_TYPES.map((t) => ({ value: t, label: t }))}
       />
+      {drawingType === "Other" && (
+        <Field
+          label="Specify drawing type" required
+          value={drawingTypeOther} onChange={(e) => setDrawingTypeOther(e.target.value)}
+          placeholder="e.g. Fire Fighting"
+        />
+      )}
       <SField
         label="Source (optional)" placeholder="Choose source"
         value={source} onChange={(v) => setSource(v as DrawingSource)}
         options={SOURCES.map((s) => ({ value: s, label: s }))}
       />
+      {source === "Other" && (
+        <Field
+          label="Specify source" required
+          value={sourceOther} onChange={(e) => setSourceOther(e.target.value)}
+          placeholder="e.g. Vendor Query"
+        />
+      )}
       <SField
         label="Priority (optional)" placeholder="Choose priority"
         value={requestedPriority} onChange={(v) => setRequestedPriority(v as DrawingPriority)}

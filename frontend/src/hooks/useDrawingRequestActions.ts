@@ -135,6 +135,7 @@ export function useDrawingRequestActions() {
     projectId: string; description: string; drawingType: DrawingRequest["drawingType"];
     source: DrawingRequest["source"]; requesterName: string; isPublic: boolean;
     requestedPriority?: DrawingPriority | "";
+    drawingTypeOther?: string; sourceOther?: string;
   }) {
     // Same fix as DprForm.tsx's id: nextId("DR", coll(data,"drawingRequests"))
     // only ever recognized this app's own "DR-0001" shape, never the
@@ -152,7 +153,9 @@ export function useDrawingRequestActions() {
       projectName: byId(coll(data, "projects"), input.projectId)?.name || "",
       description: input.description,
       drawingType: input.drawingType,
+      drawingTypeOther: input.drawingTypeOther || "",
       source: input.source,
+      sourceOther: input.sourceOther || "",
       requesterName: input.requesterName,
       requestedPriority: input.requestedPriority || "",
       reviewStatus: "stage-1-screen",

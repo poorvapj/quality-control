@@ -332,8 +332,8 @@ export default function DrawingRequestsPage() {
                     <td style={td}><strong style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontWeight: 700, color: "#9333EA" }}>{displayId(r.ticketNo)}</strong></td>
                     <td style={ellipsis(160)} title={r.projectName}><strong style={{ fontWeight: 600, color: "var(--text-main)" }}>{r.projectName}</strong></td>
                     <td style={ellipsis(180)} title={r.description}>{r.description}</td>
-                    <td style={td}>{r.drawingType}</td>
-                    <td style={td}>{r.source || <span style={{ color: "var(--text-sub)" }}>—</span>}</td>
+                    <td style={td}>{r.drawingType === "Other" && r.drawingTypeOther ? r.drawingTypeOther : r.drawingType}</td>
+                    <td style={td}>{(r.source === "Other" && r.sourceOther ? r.sourceOther : r.source) || <span style={{ color: "var(--text-sub)" }}>—</span>}</td>
                     <td style={td}>{r.requesterName}</td>
                     <td style={td}>{r.createdAt ? fmtDate(r.createdAt) : "—"}</td>
                     <td style={td}><span style={{ ...badge(reviewTone), whiteSpace: "normal", textAlign: "center", maxWidth: 100 }}>{STAGE_LABEL[r.reviewStatus]}</span></td>

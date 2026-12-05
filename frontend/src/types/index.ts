@@ -412,7 +412,9 @@ export interface DrawingRequest extends BaseRecord {
   projectName: string;
   description: string;
   drawingType: DrawingType;
+  drawingTypeOther?: string; // free text when drawingType === "Other"
   source?: DrawingSource | "";
+  sourceOther?: string; // free text when source === "Other"
   requesterName: string;
   requestedPriority?: DrawingPriority | ""; // requester's hint at creation — the functional `priority` below is still only set at Stage 4 approval, per spec
   reviewStatus: ReviewStage;
