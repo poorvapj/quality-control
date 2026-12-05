@@ -2664,12 +2664,30 @@ async function handleApi(req, res, urlPath) {
   if (req.method === "GET" && urlPath === "/api/qi-recent") {
     if (!getSession(req)) return sendJson(res, 401, { error: "Sign-in required" });
     const params = new URL(req.url, "http://localhost").searchParams;
-    const limit = Math.min(Math.max(Number(params.get("limit")) || 150, 1), 500);
-    const records = await mongoDb.collection("qualityInspections")
-      .find({}, { projection: { _id: 0 } })
-      .sort({ inspectionDate: -1 })
-      .limit(limit)
-      .toArray();
+    const from = params.get("from"); // "YYYY-MM-DD", inclusive
+    const to = params.get("to");     // "YYYY-MM-DD", inclusive
+    let records;
+    if (from || to) {
+      // Filter-aware preview (2026-12-05): whatever date range the page's own
+      // filter bar is showing, those are the only records this page needs
+      // RIGHT NOW — fetched by that exact bound instead of an arbitrary
+      // "last N", so the default "This Week" view paints with just that
+      // week's handful of records instead of waiting on (or guessing at) a
+      // fixed-size slice. `inspectionDate` is itself a "YYYY-MM-DD" string
+      // (see QualityInspection.tsx), so a plain string range match is exact.
+      const filter = {};
+      if (from && to) filter.inspectionDate = { $gte: from, $lte: to };
+      else if (from) filter.inspectionDate = { $gte: from };
+      else filter.inspectionDate = { $lte: to };
+      records = await mongoDb.collection("qualityInspections").find(filter, { projection: { _id: 0 } }).toArray();
+    } else {
+      const limit = Math.min(Math.max(Number(params.get("limit")) || 150, 1), 500);
+      records = await mongoDb.collection("qualityInspections")
+        .find({}, { projection: { _id: 0 } })
+        .sort({ inspectionDate: -1 })
+        .limit(limit)
+        .toArray();
+    }
     return sendJson(res, 200, { rev: await getRev(), records });
   }
   if (req.method === "GET" && urlPath === "/api/state") {

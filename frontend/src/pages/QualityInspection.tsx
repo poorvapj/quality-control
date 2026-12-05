@@ -83,22 +83,13 @@ export default function QualityInspection() {
   const { data, currentUserId, myRole, apply, toast, me, reInspectQualityId, setReInspectQualityId, setActiveTab, ensureHeavy, isHeavyLoaded } = useApp();
   useEffect(() => { ensureHeavy(["qualityInspections"]); }, [ensureHeavy]);
   // PROTOTYPE (qi-pagination-poc branch): while ensureHeavy()'s own full
-  // fetch is still in flight, paint the table with the 150 most recent real
-  // records instead of a blank/spinner-only screen — these are full
+  // fetch is still in flight, paint the table with real records matching
+  // whatever the filter bar is currently showing (see the dateBounds-driven
+  // effect below) instead of a blank/spinner-only screen — these are full
   // documents (not trimmed), so every row action still works normally.
   // Thrown away the moment the real full load lands (isHeavyLoaded flips
   // true below), never a second source of truth.
   const [previewInspections, setPreviewInspections] = useState<QI[] | null>(null);
-  useEffect(() => {
-    if (isHeavyLoaded(["qualityInspections"])) return;
-    let cancelled = false;
-    fetch(API_BASE + "/api/qi-recent?limit=150", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((j) => { if (!cancelled && Array.isArray(j.records)) setPreviewInspections(j.records); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const { PHASE_GROUPS, PHASE_LOOKUP, QC_CHECKLISTS, WORK_TYPES, scopeOf, isFlatWise, requiresAreas, MULTI_FLOOR_WORK_TYPES, UNIT_FINAL_STAGES, LEGACY_PHASE_EQUIVALENT, phaseWorkType } = useChecklistDefs();
   const isAdmin = currentUserId === "U-ADMIN";
   const canCreate = isAdmin || hasModuleGrant(data, currentUserId, "qualityInspection", "create");
@@ -244,7 +235,7 @@ This cannot be undone.`)) return;
   const [fDri, setFDri] = useState("");
   const [fSnagStatus, setFSnagStatus] = useState(""); // "", "open", "overdue", "closed"
   const [fApproval, setFApproval] = useState(""); // "", "pending", "approved", "rejected", "none"
-  const [fRange, setFRange] = useState<DateRange>("all");
+  const [fRange, setFRange] = useState<DateRange>("thisWeek");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -260,6 +251,23 @@ This cannot be undone.`)) return;
   const dateBounds = fRange === "custom"
     ? (customFrom || customTo ? { from: customFrom || "0000-01-01", to: customTo || "9999-12-31" } : null)
     : dateRangeBounds(fRange);
+
+  // PROTOTYPE (qi-pagination-poc) — re-fetches whenever the filter bar's date
+  // range changes, so the preview always matches what's actually on screen
+  // (the default "This Week" view paints with just that week's handful of
+  // records, not an arbitrary fixed-size slice). Only matters until the real
+  // full load lands; a no-op after that (the condition below bails).
+  useEffect(() => {
+    if (isHeavyLoaded(["qualityInspections"])) return;
+    let cancelled = false;
+    const qs = dateBounds ? `from=${dateBounds.from}&to=${dateBounds.to}` : "limit=150";
+    fetch(API_BASE + "/api/qi-recent?" + qs, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((j) => { if (!cancelled && Array.isArray(j.records)) setPreviewInspections(j.records); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateBounds?.from, dateBounds?.to, isHeavyLoaded]);
 
   const fFloors = projectFloors(data, fProjectId || null);
 
