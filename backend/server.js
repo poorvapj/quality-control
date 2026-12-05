@@ -1017,6 +1017,18 @@ async function getState(knownRev, opts) {
   // this, no need to re-read it" reasoning LITE_SKIP_COLLECTIONS already
   // relies on, just applied to the whole board instead of 3 collections.
   const onlyColls = opts && opts.onlyColls;
+  // `onlyIds` (2026-12-05): a write to a HEAVY touched collection (e.g. one
+  // qualityInspections upsert) used to still read that whole collection back
+  // — hundreds of unrelated records — just to hand the client its own one
+  // changed record. When every op against a collection was a plain
+  // upsert-with-id, the caller (sendOpsStateResponse) passes the exact ids
+  // those ops wrote; only those documents are read back. Any other shape
+  // touching that collection (delete, progress, event, or a push) isn't
+  // covered here, so that collection falls back to a full read — correctness
+  // over cleverness. This never changes what the regular rev-poll syncs
+  // (still a full collection on the next poll); it only shrinks a write's
+  // own immediate response.
+  const onlyIds = opts && opts.onlyIds;
   const skipEvents = onlyColls ? !onlyColls.has("events") : (lite && !includeHeavy.has("events"));
   const rev = knownRev !== undefined ? knownRev : await getRev(); // read BEFORE the data, never in parallel with it
   // Every collection fetch here is an independent round-trip to Atlas —
@@ -1027,7 +1039,10 @@ async function getState(knownRev, opts) {
   const [collResults, progressDocs, events] = await Promise.all([
     Promise.all(COLLECTIONS.map((c) => {
       const skip = onlyColls ? !onlyColls.has(c) : (lite && LITE_SKIP_COLLECTIONS.includes(c) && !includeHeavy.has(c));
-      return skip ? Promise.resolve([]) : mongoDb.collection(c).find({}, { projection: { _id: 0 } }).toArray();
+      if (skip) return Promise.resolve([]);
+      const ids = onlyIds && onlyIds.get(c);
+      if (ids && ids.size) return mongoDb.collection(c).find({ id: { $in: [...ids] } }, { projection: { _id: 0 } }).toArray();
+      return mongoDb.collection(c).find({}, { projection: { _id: 0 } }).toArray();
     })),
     mongoDb.collection("progress").find({}).toArray(),
     // Audit Log / per-record "activity" history (Drawer.tsx) — not needed
@@ -2537,12 +2552,36 @@ function gzipJson(obj) {
 // other 2 heavy ones) comes back as `[]`, since nothing here could have
 // changed them and the client already has them from its last poll/optimistic
 // update (see the generalized patch-back loop in AppContext.tsx's apply()).
-async function sendOpsStateResponse(req, res, touchedColls, resolvedIds) {
+// Builds the coll -> {ids} map `onlyIds` above needs. A collection only gets
+// an entry (and so only its specific records read back) when EVERY op that
+// named it was a plain upsert carrying an id — any other shape (delete,
+// progress, event, or a push, none of which this function recognises) means
+// that collection is left out of the map entirely, so getState's fallback
+// reads it in full instead, same as before this existed.
+function computeTouchedIds(ops) {
+  const byColl = new Map(); // coll -> Set(ids) | null (null = fall back to full read)
+  for (const op of ops || []) {
+    if (!op || !op.coll) continue;
+    const current = byColl.has(op.coll) ? byColl.get(op.coll) : new Set();
+    if (current === null) continue; // already given up on this collection
+    if (op.op === "upsert" && op.rec && op.rec.id) {
+      current.add(op.rec.id);
+      byColl.set(op.coll, current);
+    } else {
+      byColl.set(op.coll, null);
+    }
+  }
+  const result = new Map();
+  for (const [coll, ids] of byColl) if (ids) result.set(coll, ids);
+  return result;
+}
+
+async function sendOpsStateResponse(req, res, touchedColls, resolvedIds, touchedIds) {
   if (PUBLIC_STATE_ENFORCE && !getSession(req)) {
     return sendJson(res, 200, await buildPublicState(mongoDb, COLLECTIONS, await getRev()));
   }
   const t0 = Date.now();
-  const state = await getState(undefined, { onlyColls: new Set(touchedColls) });
+  const state = await getState(undefined, { onlyColls: new Set(touchedColls), onlyIds: touchedIds });
   // Timing visibility (2026-11-23) — a save's own response never hits the
   // stateBuilder cache (it must always reflect this very write), so every
   // save pays this read cost fresh, unlike a poll. Logged to confirm whether
@@ -2693,7 +2732,7 @@ async function handleApi(req, res, urlPath) {
         // it forever in a toast/returned value.
         const resolved = claim.resolvedIds || {};
         const touchedColls = [...new Set(body.ops.filter((o) => o && o.coll).map((o) => o.coll))];
-        return sendOpsStateResponse(req, res, touchedColls, resolved);
+        return sendOpsStateResponse(req, res, touchedColls, resolved, computeTouchedIds(body.ops));
       }
     }
     // Exchange any client-sent placeholder id (see idSeq.js) for a real,
@@ -2732,7 +2771,7 @@ async function handleApi(req, res, urlPath) {
     }
     {
       const touchedColls = [...new Set(body.ops.filter((o) => o && o.coll).map((o) => o.coll))];
-      return sendOpsStateResponse(req, res, touchedColls, idRes.resolved);
+      return sendOpsStateResponse(req, res, touchedColls, idRes.resolved, computeTouchedIds(body.ops));
     }
   }
   const automationDecisionMatch = /^\/api\/automation\/drawing-requests\/([^/]+)\/decision$/.exec(urlPath);
