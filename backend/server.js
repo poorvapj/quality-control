@@ -2313,19 +2313,27 @@ async function deliverBackup(createdBy) {
    AUTO_BACKUP_CHECK_MIN_GAP_MS keeps this to one cheap Mongo read per
    10 minutes of traffic, not per request. */
 const AUTO_BACKUP_CHECK_MIN_GAP_MS = 10 * 60 * 1000;
-const AUTO_BACKUP_MIN_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// Only Sunday, 2-6 AM IST — a backup is a heavy, memory-spiking build (full
+// board JSON in memory), so it should land once a week at the quietest
+// possible hour, not "whenever 7 days have passed" on whatever request
+// happens to land next (which could be the middle of a busy weekday).
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+function isAutoBackupWindow(now) {
+  const ist = new Date(now + IST_OFFSET_MS);
+  return ist.getUTCDay() === 0 && ist.getUTCHours() >= 2 && ist.getUTCHours() < 6;
+}
 let lastAutoBackupCheckAt = 0;
 let autoBackupInFlight = false;
 function maybeAutoBackup() {
   const now = Date.now();
-  if (now - lastAutoBackupCheckAt < AUTO_BACKUP_CHECK_MIN_GAP_MS || autoBackupInFlight) return;
+  if (now - lastAutoBackupCheckAt < AUTO_BACKUP_CHECK_MIN_GAP_MS || autoBackupInFlight || !isAutoBackupWindow(now)) return;
   lastAutoBackupCheckAt = now;
   autoBackupInFlight = true;
   (async () => {
     const [latest] = await mongoDb.collection("backups").find({}, { projection: { createdAt: 1 } }).sort({ createdAt: -1 }).limit(1).toArray();
-    if (latest && now - latest.createdAt < AUTO_BACKUP_MIN_AGE_MS) return; // not due yet
+    if (latest && now - latest.createdAt < 24 * 60 * 60 * 1000) return; // already took this Sunday's backup
     const doc = await deliverBackup("auto-traffic");
-    console.log(`[backup] automatic (traffic-triggered): ${doc.id}`);
+    console.log(`[backup] automatic (traffic-triggered, Sunday early-morning): ${doc.id}`);
   })()
     .catch((e) => reportBackupFailure("auto-traffic", e))
     .finally(() => { autoBackupInFlight = false; });
