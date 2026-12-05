@@ -31,7 +31,6 @@ const TONE = {
 
 export default function DrawingRequestsPage() {
   const { data, myRole, currentUserId, apply, toast, openDrawingRequestId, setOpenDrawingRequestId } = useApp();
-  const isAdmin = currentUserId === "U-ADMIN";
   const editable = myRole() === "ADMIN" || myRole() === "DRI" || hasModuleGrant(data, currentUserId, "drawingRequests", "edit");
   const [createOpen, setCreateOpen] = useState(false);
   const [detail, setDetail] = useState<DrawingRequest | null>(null);
@@ -72,10 +71,10 @@ export default function DrawingRequestsPage() {
   }
 
   let rows = coll(data, "drawingRequests").slice();
-  // DRI isn't a reviewer here (see shared/permissions.ts — only Admin +
-  // explicitly-granted reviewers act on stages), so the board itself should
-  // only surface the tickets they personally raised, not everyone's.
-  if (!isAdmin && (myRole() === "ADMIN" || myRole() === "DRI")) rows = rows.filter((r) => r.submittedByUserId === currentUserId);
+  // Every drawing request is visible to anyone with access to this page
+  // (gated by the drawingRequests module grant, same as the submit form's
+  // project list) — not restricted to the ones a DRI personally raised, and
+  // not project-scoped either.
   if (fStatus) rows = rows.filter((r) => r.reviewStatus === fStatus);
   if (fTracking) rows = rows.filter((r) => r.trackingStatus === fTracking);
   if (fPriority) rows = rows.filter((r) => r.priority === fPriority);
