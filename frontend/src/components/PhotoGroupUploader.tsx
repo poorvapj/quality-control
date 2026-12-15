@@ -1,31 +1,61 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { viewPhoto } from "../shared/photoViewer";
-import { uploadPhoto } from "../shared/uploadPhoto";
+import { prepareLocalPhoto, uploadDataUrl } from "../shared/uploadPhoto";
 import { thumbUrl } from "../shared/photoThumb";
 import { useApp } from "../context/AppContext";
 import type { Photo } from "../types";
+
+let pendingSeq = 0;
 
 function PhotoGroupUploader({ label, photos, onChange, optional }: { label: string; photos: Photo[]; onChange: (photos: Photo[]) => void; optional?: boolean }) {
   const { toast } = useApp();
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
+  // Only true during the quick local watermark/read step — the slow network
+  // upload runs in the background below and never blocks this (or lets the
+  // person keep filling the rest of the form, or submit, while it finishes).
   const [busy, setBusy] = useState(false);
+
+  // Always-current mirrors so a background upload that resolves after the
+  // user has since added/removed other photos in this same group merges
+  // into the LATEST list instead of overwriting it with a stale one.
+  const photosRef = useRef(photos);
+  const onChangeRef = useRef(onChange);
+  useEffect(() => { photosRef.current = photos; }, [photos]);
+  useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
 
   async function handleFiles(files: FileList | null) {
     if (!files || !files.length) return;
     setBusy(true);
-    // Uploading one at a time (await in a loop) made a 3-photo submission
-    // take 3x as long as the slowest single upload — each photo is an
-    // independent request, so run them concurrently instead.
-    const uploaded = await Promise.all(Array.from(files).map((f) => uploadPhoto(f, "dpr", label)));
-    onChange([...photos, ...uploaded]);
+    // The watermark/read step is local-only (no network) and fast — safe to
+    // wait on so the placeholders below carry real, viewable images.
+    const prepared = await Promise.all(
+      Array.from(files).map(async (f) => ({ pendingId: `p${++pendingSeq}`, dataUrl: await prepareLocalPhoto(f, "dpr", label) }))
+    );
     setBusy(false);
-    // The upload itself failed (network/Cloudinary) — the photo still
-    // shows (kept as raw local data), but silently leaving it at that was
-    // exactly how a photo-heavy submission went missing with no warning.
-    if (uploaded.some((p) => p.localOnly)) {
-      toast("A photo upload failed — it's kept locally for now, but try re-uploading before you submit");
-    }
+    const placeholders: Photo[] = prepared.map((p) => ({ url: p.dataUrl, publicId: null, localOnly: true, pendingId: p.pendingId }));
+    onChangeRef.current([...photosRef.current, ...placeholders]);
+
+    // The actual Cloudinary upload — this is the slow, network-dependent
+    // part. Runs in the background: the form is already usable (and
+    // submittable, falling back to the local data URL same as any other
+    // failed upload) the moment the placeholders above are in.
+    prepared.forEach(async ({ pendingId, dataUrl }) => {
+      const uploaded = await uploadDataUrl(dataUrl, "dpr");
+      // Find-and-replace by pendingId against the CURRENT list, not the one
+      // captured at pick time — the user may have added/removed photos in
+      // this group while this upload was in flight. Already removed by the
+      // user? Nothing to replace — drop the result.
+      const current = photosRef.current;
+      const idx = current.findIndex((p) => p.pendingId === pendingId);
+      if (idx === -1) return;
+      const next = [...current];
+      next[idx] = { ...uploaded, pendingId: undefined };
+      onChangeRef.current(next);
+      if (uploaded.localOnly) {
+        toast("A photo upload failed — it's kept locally for now, but try re-uploading before you submit");
+      }
+    });
   }
 
   return (
@@ -79,6 +109,14 @@ function PhotoGroupUploader({ label, photos, onChange, optional }: { label: stri
               onClick={() => viewPhoto(p.url, photos.map((x) => x.url))}
               style={{ width: 56, height: 56, borderRadius: 10, objectFit: "cover", cursor: "pointer", border: "1px solid var(--border)" }}
             />
+            {!!p.pendingId && (
+              <div
+                title="Uploading in the background — safe to submit, it'll finish on its own"
+                style={{ position: "absolute", inset: 0, borderRadius: 10, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 9, fontWeight: 700, pointerEvents: "none" }}
+              >
+                ⏳
+              </div>
+            )}
             <button
               type="button"
               onClick={() => onChange(photos.filter((_, pi) => pi !== i))}

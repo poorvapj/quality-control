@@ -16,23 +16,24 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-/** Uploads to the existing /api/photo endpoint (Cloudinary). Falls back to
- *  keeping the raw data URL locally if the network call fails, same pattern
- *  as the rest of the app's optimistic-first approach.
- *
- *  Every actual site photo (qc/snags/progress/dpr) gets date+GPS burned in
- *  via watermarkPhoto — "drawings" is skipped since those are real
- *  drawing files (often PDFs), not site photos, and stamping would corrupt
- *  the document. `label` gives the stamp context (e.g. a unit/stage name);
- *  falls back to a generic one per type when the caller doesn't have one
- *  handy. */
-export async function uploadPhoto(
-  file: File, type: "snags" | "qc" | "progress" | "drawings" | "dpr" | "caseStudies", label?: string
-): Promise<Photo> {
+export type PhotoType = "snags" | "qc" | "progress" | "drawings" | "dpr" | "caseStudies";
+
+/** The fast, local-only half of a photo pick: watermark (date+GPS burned in
+ *  for a real site photo) or just read the raw bytes (drawings) — no
+ *  network involved, so this resolves in well under a second regardless of
+ *  connection quality. Callers that want to show the photo immediately and
+ *  upload it in the background (see PhotoGroupUploader) call this alone
+ *  first, then `uploadDataUrl` separately without making the UI wait on it. */
+export async function prepareLocalPhoto(file: File, type: PhotoType, label?: string): Promise<string> {
   const isSitePhoto = type !== "drawings" && file.type.startsWith("image/");
-  const dataUrl = isSitePhoto
-    ? await watermarkPhoto(file, label || DEFAULT_LABEL[type])
-    : await fileToDataUrl(file);
+  return isSitePhoto ? watermarkPhoto(file, label || DEFAULT_LABEL[type]) : fileToDataUrl(file);
+}
+
+/** The slow, network half: ships an already-prepared data URL to
+ *  /api/photo (Cloudinary). Falls back to keeping the raw data URL locally
+ *  if the call fails, same pattern as the rest of the app's
+ *  optimistic-first approach. */
+export async function uploadDataUrl(dataUrl: string, type: PhotoType): Promise<Photo> {
   try {
     const r = await fetch(API_BASE + "/api/photo", {
       method: "POST",
@@ -56,4 +57,13 @@ export async function uploadPhoto(
   // localStorage write (see AppContext.tsx's queueOps) over quota, which
   // is exactly how a submission went missing with no error shown before.
   return { url: dataUrl, publicId: null, localOnly: true };
+}
+
+/** Uploads to the existing /api/photo endpoint (Cloudinary) — prepare +
+ *  upload in one call, for any caller that's fine waiting on the network
+ *  (PhotoGroupUploader does the two halves separately instead so it can
+ *  show the photo and let the form carry on before the upload finishes). */
+export async function uploadPhoto(file: File, type: PhotoType, label?: string): Promise<Photo> {
+  const dataUrl = await prepareLocalPhoto(file, type, label);
+  return uploadDataUrl(dataUrl, type);
 }
