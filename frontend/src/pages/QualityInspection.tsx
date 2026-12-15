@@ -199,7 +199,11 @@ This cannot be undone.`)) return;
         </>
       )}
       {canCreate && insp.result !== "Pass" && !insp.linkedSnagId && !insp.driAcknowledged && !insp.driDisputed && (
-        <span className="text-[10.5px] text-[var(--text-sub)]">Waiting on team leader approval</span>
+        effectiveApproval(data, insp)?.status === "rejected" ? (
+          <span className="text-[10.5px]" style={{ color: "var(--color-fail)" }}>Rejected{insp.approval?.remark ? ` — ${insp.approval.remark}` : ""}</span>
+        ) : (
+          <span className="text-[10.5px] text-[var(--text-sub)]">Waiting on team leader approval</span>
+        )
       )}
       {canCreate && !!insp.linkedSnagId && insp.result !== "Pass" && snag?.status !== "Closed" && !insp.driAcknowledged && !insp.driDisputed && !snag?.resolvedAt
         && !(canAckAsDri && (myDriProjectIds.has(insp.projectId) || insp.correctiveAction?.assignedToUserId === currentUserId)) && (
