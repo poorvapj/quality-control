@@ -14,6 +14,7 @@ import { WORK_CATEGORIES } from "../services/config";
 import DrawingRequestForm from "../components/DrawingRequestForm";
 import { LoadingEmpty, InlineSpinner } from "../ui/tw/Table";
 import MobileFilterBar from "../components/MobileFilterBar";
+import type { DailyProgressReport } from "../types";
 
 type DprTab = "work" | "drawing" | "summary";
 
@@ -138,13 +139,31 @@ export default function DailyProgressReportPage() {
 
   const projects = myProjects(data, currentUserId);
   const users = coll(data, "users").filter((u) => u.active !== false);
-  const allDpr = coll(data, "dpr");
+  // A quick preview of recent/filtered reports paints the table immediately
+  // on a first session load, instead of waiting on ensureHeavy()'s full
+  // fetch — same approach as QualityInspection.tsx's /api/qi-recent. The
+  // KPI stat tiles still wait for the real full load (they need every
+  // record to be accurate), only the table below reads this early.
+  const [previewDpr, setPreviewDpr] = useState<DailyProgressReport[] | null>(null);
+  const allDpr = isHeavyLoaded(["dpr"]) ? coll(data, "dpr") : (previewDpr || []);
 
   const bounds = fRange === "custom"
     ? (customFrom || customTo ? { from: customFrom || "0000-01-01", to: customTo || "9999-12-31" } : null)
     : fRange === "weekNumber"
     ? isoWeekBounds(weekYear, weekNum)
     : dateRangeBounds(fRange);
+
+  useEffect(() => {
+    if (isHeavyLoaded(["dpr"])) return;
+    let cancelled = false;
+    const qs = bounds ? `from=${bounds.from}&to=${bounds.to}` : "limit=150";
+    fetch(API_BASE + "/api/dpr-recent?" + qs, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((j) => { if (!cancelled && Array.isArray(j.records)) setPreviewDpr(j.records); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bounds?.from, bounds?.to, isHeavyLoaded]);
 
   // Real resolved dates, not just the preset's name — matches VMS showing
   // "01 Oct 2026 – 31 Oct 2026" instead of a bare "This Month" everywhere

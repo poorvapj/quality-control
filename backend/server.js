@@ -2690,6 +2690,39 @@ async function handleApi(req, res, urlPath) {
     }
     return sendJson(res, 200, { rev: await getRev(), records });
   }
+  // Same "most recent N" / filter-aware preview as /api/qi-recent above, for
+  // the Daily Progress Report page's own heavy collection. dpr's own `date`
+  // field is inconsistent in shape — a plain "YYYY-MM-DD" for new
+  // submissions, a full ISO datetime for records migrated from VMS (see
+  // DailyProgressReport.tsx's own comment on this) — so the upper bound is
+  // exclusive-next-day rather than $lte on the bare bound string, or every
+  // ISO-shaped record on the exact end day would sort past it and get
+  // dropped.
+  if (req.method === "GET" && urlPath === "/api/dpr-recent") {
+    if (!getSession(req)) return sendJson(res, 401, { error: "Sign-in required" });
+    const params = new URL(req.url, "http://localhost").searchParams;
+    const from = params.get("from"); // "YYYY-MM-DD", inclusive
+    const to = params.get("to");     // "YYYY-MM-DD", inclusive
+    let records;
+    if (from || to) {
+      const filter = {};
+      if (from) filter.date = { ...(filter.date || {}), $gte: from };
+      if (to) {
+        const nextDay = new Date(to + "T00:00:00.000Z");
+        nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+        filter.date = { ...(filter.date || {}), $lt: nextDay.toISOString().slice(0, 10) };
+      }
+      records = await mongoDb.collection("dpr").find(filter, { projection: { _id: 0 } }).toArray();
+    } else {
+      const limit = Math.min(Math.max(Number(params.get("limit")) || 150, 1), 500);
+      records = await mongoDb.collection("dpr")
+        .find({}, { projection: { _id: 0 } })
+        .sort({ date: -1 })
+        .limit(limit)
+        .toArray();
+    }
+    return sendJson(res, 200, { rev: await getRev(), records });
+  }
   if (req.method === "GET" && urlPath === "/api/state") {
     // The full board snapshot is the largest response this API ever sends
     // (thousands of units/progress/events records) — gzip it when the
