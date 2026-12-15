@@ -191,6 +191,13 @@ This cannot be undone.`)) return;
       {canCreate && !!insp.linkedSnagId && insp.result !== "Pass" && snag?.status !== "Closed" && (!!insp.driAcknowledged || !!insp.driDisputed || !!snag?.resolvedAt) && (
         <Btn label="Re-inspect" color="secondary" size="sm" onClick={() => { setReInspectOf(insp); setPanelOpen(true); }} />
       )}
+      {/* A rejected Fail/Rework never gets a snag (that only happens on approval), so the
+          usual linkedSnagId-gated Re-inspect button above never applies to it — this is
+          its own redo path straight from the team leader's rejection, same destination
+          as "Sent Back To Redo" on the inspector's own dashboard. */}
+      {canCreate && insp.result !== "Pass" && !insp.linkedSnagId && effectiveApproval(data, insp)?.status === "rejected" && (
+        <Btn label="Re-inspect" color="secondary" size="sm" onClick={() => { setReInspectOf(insp); setPanelOpen(true); }} />
+      )}
       {!!insp.linkedSnagId && insp.result !== "Pass" && snag?.status !== "Closed" && !insp.driAcknowledged && !insp.driDisputed && canAckAsDri
         && (myDriProjectIds.has(insp.projectId) || insp.correctiveAction?.assignedToUserId === currentUserId) && (
         <>
