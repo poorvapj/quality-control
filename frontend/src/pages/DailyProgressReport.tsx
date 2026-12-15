@@ -115,7 +115,10 @@ export default function DailyProgressReportPage() {
   const [viewReportId, setViewReportId] = useState<string | null>(null);
   const [fProject, setFProject] = useState("");
   const [fUser, setFUser] = useState("");
-  const [fRange, setFRange] = useState<DateRange>("all");
+  // Defaults to This Week (not All Time) so the preview below only needs to
+  // fetch that week's handful of records, same reasoning as
+  // QualityInspection.tsx's own default-range change.
+  const [fRange, setFRange] = useState<DateRange>("thisWeek");
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const mobileFilterActiveCount = [fProject, fUser, fRange !== "all" ? fRange : ""].filter(Boolean).length;
   const [customFrom, setCustomFrom] = useState("");
