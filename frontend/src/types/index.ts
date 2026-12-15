@@ -186,12 +186,6 @@ export interface Photo {
   // URL kept locally instead, purely so the uploader UI can warn the user
   // the photo didn't actually upload (see uploadPhoto.ts).
   localOnly?: boolean;
-  // Client-only marker on a photo whose background Cloudinary upload
-  // (see PhotoGroupUploader.tsx) hasn't resolved yet — lets that upload,
-  // once it finishes, find and replace this exact placeholder instead of
-  // guessing by array position. Never meaningful once set/saved; always
-  // cleared the moment the real upload (or its local-only fallback) lands.
-  pendingId?: string;
   // When this photo was captured — lets the server tell a photo taken
   // just now (e.g. as closing evidence) apart from one already sitting on
   // the record from earlier (e.g. the original QC-fail inspection photo).
