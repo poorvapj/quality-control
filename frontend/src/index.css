@@ -35,6 +35,7 @@
     }
 
     html.dark {
+      --date-icon-filter: invert(1);
       --bg-page: #0b0f19;
       --bg-card: #151c2c;
       --bg-card-hover: #1e293b;
@@ -1519,6 +1520,23 @@
     .select {
       cursor: pointer;
       font-weight: 600;
+    }
+
+    /* Native date input's calendar glyph otherwise renders in its own
+       boxed-in square, visually clashing with every other field's plain
+       padding (DprForm, QualityInspection, Measurement, etc.). */
+    input.input[type="date"] {
+      position: relative;
+    }
+    input.input[type="date"]::-webkit-calendar-picker-indicator {
+      cursor: pointer;
+      opacity: 0.55;
+      padding: 0;
+      margin-left: 8px;
+      filter: var(--date-icon-filter, none);
+    }
+    input.input[type="date"]::-webkit-calendar-picker-indicator:hover {
+      opacity: 0.9;
     }
 
     .textarea {

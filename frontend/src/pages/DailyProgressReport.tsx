@@ -506,15 +506,19 @@ export default function DailyProgressReportPage() {
           </div>
         </div>
         <div className="page-header-actions">
-          <button type="button" className="btn-icon relative flex md:hidden" onClick={() => setMobileFilterOpen(true)} aria-label="Filters">
-            <NavIcon name="filter" size={16} />
-            {!!mobileFilterActiveCount && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-primary text-white text-[9px] font-bold flex items-center justify-center">
-                {mobileFilterActiveCount}
-              </span>
-            )}
-          </button>
           <button className="btn btn-secondary btn-sm" onClick={() => setDrOpen(true)}><NavIcon name="drawing" size={13} /> Drawing Request</button>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              const link = window.location.origin + "/dpr/new";
+              navigator.clipboard?.writeText(link).then(
+                () => toast("Public form link copied: " + link),
+                () => toast(link)
+              );
+            }}
+          >
+            🔗 Public Form Link
+          </button>
           <button className="btn btn-primary btn-sm" onClick={() => setOpen(true)}>＋ New Report</button>
         </div>
       </div>
