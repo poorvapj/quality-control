@@ -9,7 +9,7 @@ export default function PublicDprPage() {
 
   return (
     <div className="login-screen" style={{ alignItems: "flex-start", overflowY: "auto", padding: "40px 20px" }}>
-      <div className="login-card" style={{ maxWidth: 560, margin: "0 auto" }}>
+      <div className="login-card" style={{ maxWidth: 720, margin: "0 auto" }}>
         <div className="login-brand">
           <div className="brand-logo" style={{ width: 44, height: 44, fontSize: 18 }}>N</div>
           <div>

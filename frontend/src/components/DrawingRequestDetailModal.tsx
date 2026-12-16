@@ -1,11 +1,11 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useApp } from "../context/AppContext";
-import { coll, refLabel } from "../shared/rules";
+import { byId, coll, refLabel } from "../shared/rules";
 import { fmtDT, displayId } from "../shared/helpers";
 import { canActOnStage } from "../shared/permissions";
 import { useDrawingRequestActions } from "../hooks/useDrawingRequestActions";
 import SearchDropdown from "./SearchDropdown";
-import { uploadPhoto } from "../shared/uploadPhoto";
+import { prepareLocalPhoto, uploadDataUrl } from "../shared/uploadPhoto";
 import SidePanel from "./SidePanel";
 import NavIcon from "./NavIcon";
 import Card from "../ui/Card";
@@ -59,14 +59,19 @@ const WAITING_LABEL: Record<string, string> = {
 };
 
 export default function DrawingRequestDetailModal({ dr, onClose }: { dr: DrawingRequest | null; onClose: () => void }) {
-  const { data, currentUserId, myRole, toast } = useApp();
+  const { data, currentUserId, myRole, toast, apply } = useApp();
   const { forwardToStage2, returnAtStage1, submitStage2, decideStage3, decideStage4, resubmit, updateTracking } = useDrawingRequestActions();
+  // Always-current mirror so a background upload that resolves well after
+  // this modal's own `data` snapshot has moved on (someone else edited the
+  // ticket meanwhile, or React just hasn't re-rendered yet) still patches
+  // against the LATEST record instead of a stale one.
+  const dataRef = useRef(data);
+  React.useEffect(() => { dataRef.current = data; }, [data]);
   const [remarks, setRemarks] = useState("");
   const [assignedTo, setAssignedTo] = useState("");
   const [committedDate, setCommittedDate] = useState("");
   const [priority, setPriority] = useState<DrawingPriority | "">("");
   const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
 
   // Post-approval delivery tracking (trackingStatus/actualCompletionDate/
@@ -118,23 +123,39 @@ export default function DrawingRequestDetailModal({ dr, onClose }: { dr: Drawing
   async function handleStage2Upload() {
     if (!selectedFiles.length) return;
     setUploading(true);
-    setUploadProgress({ done: 0, total: selectedFiles.length });
-    // Upload concurrently instead of one at a time (each is an independent
-    // request) — still reports progress as each one finishes.
-    let doneCount = 0;
-    const uploaded = await Promise.all(
-      selectedFiles.map(async (f) => {
-        const photo = await uploadPhoto(f, "drawings");
-        doneCount++;
-        setUploadProgress({ done: doneCount, total: selectedFiles.length });
-        return { name: f.name, url: photo.url };
-      })
-    );
+    // The read-the-file step is local-only (no network) and fast even on a
+    // bad site connection — safe to wait on so the submission below already
+    // carries real, openable files instead of empty placeholders.
+    const dataUrls = await Promise.all(selectedFiles.map((f) => prepareLocalPhoto(f, "drawings")));
+    const names = selectedFiles.map((f) => f.name);
+    const uploaded = names.map((name, i) => ({ name, url: dataUrls[i] }));
     setUploading(false);
-    setUploadProgress(null);
     setSelectedFiles([]);
+    // Submit stage 2 NOW, with the local copies — site connectivity is
+    // often too flaky to make a GM/architect wait on a Cloudinary upload
+    // before the ticket even moves forward. submitStage2 (via apply())
+    // already queues safely if this device is offline, same as every
+    // other save in the app.
     await submitStage2(req.id, uploaded, remarks);
     setRemarks("");
+
+    // The actual Cloudinary upload — slow, network-dependent — runs in the
+    // background. Each finished one patches just its own file entry's url
+    // on the ticket (matched by name + the exact local data URL just
+    // submitted, since DrawingFile carries no id of its own) so the real,
+    // shareable link lands whenever a connection is actually available.
+    names.forEach(async (name, i) => {
+      const dataUrl = dataUrls[i];
+      const uploadedPhoto = await uploadDataUrl(dataUrl, "drawings");
+      if (uploadedPhoto.localOnly) return; // still no connection — leave the local copy, nothing to patch in yet
+      const latest = byId(coll(dataRef.current, "drawingRequests"), req.id);
+      if (!latest) return;
+      const idx = latest.files.findIndex((f) => f.name === name && f.url === dataUrl);
+      if (idx === -1) return; // already edited/overwritten since — don't resurrect a stale entry
+      const nextFiles = [...latest.files];
+      nextFiles[idx] = { name, url: uploadedPhoto.url };
+      await apply([{ op: "upsert", coll: "drawingRequests", rec: { ...latest, files: nextFiles } }]);
+    });
   }
 
   return (
@@ -272,22 +293,16 @@ export default function DrawingRequestDetailModal({ dr, onClose }: { dr: Drawing
                   {selectedFiles.map((f, i) => <li key={i}>{f.name}</li>)}
                 </ul>
               )}
-              <div className="hint">Uploading also submits this ticket for cross-check.</div>
+              {/* Submission itself never waits on a real upload — this ticket
+                  moves to cross-check right away, even with no signal at
+                  all, same as everything else in the app queuing safely
+                  offline. The actual file upload to Cloudinary finishes in
+                  the background whenever a connection becomes available. */}
+              <div className="hint">Submits right away, even on a weak connection — the file finishes uploading in the background.</div>
             </div>
             <div className="field full"><textarea className="textarea" placeholder="Remarks (optional, set before uploading)" value={remarks} onChange={(e) => setRemarks(e.target.value)} /></div>
             <div className="field full">
-              {uploading && uploadProgress ? (
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div style={{ flex: 1, height: 6, borderRadius: 99, background: "var(--bg-subtle)", overflow: "hidden" }}>
-                    <div style={{ height: "100%", background: "var(--theme-primary)", width: `${(uploadProgress.done / uploadProgress.total) * 100}%`, transition: "width .2s ease" }} />
-                  </div>
-                  <span style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
-                    Uploading {uploadProgress.done}/{uploadProgress.total}…
-                  </span>
-                </div>
-              ) : (
-                <Btn label="Submit Drawing" disabled={selectedFiles.length === 0} onClick={handleStage2Upload} />
-              )}
+              <Btn label={uploading ? "Submitting…" : "Submit Drawing"} disabled={selectedFiles.length === 0 || uploading} onClick={handleStage2Upload} />
             </div>
           </div>
         )}

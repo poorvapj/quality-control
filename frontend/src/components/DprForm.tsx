@@ -304,15 +304,11 @@ export default function DprForm({ isPublic, onDone, onDirtyChange }: { isPublic:
         </div>
         <div className="field">
           <label>DRI name *</label>
-          {isPublic ? (
-            <input className="input" value={submittedByName} onChange={(e) => setSubmittedByName(e.target.value)} placeholder="Your name" />
-          ) : (
-            <SearchDropdown
-              value={submittedByName}
-              onChange={setSubmittedByName}
-              options={userOptions}
-            />
-          )}
+          <SearchDropdown
+            value={submittedByName}
+            onChange={setSubmittedByName}
+            options={userOptions}
+          />
           <div className="hint">Always required, independent of the logged-in account — so public submissions work too.</div>
         </div>
         <div className="field">
