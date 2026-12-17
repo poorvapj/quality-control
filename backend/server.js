@@ -1170,7 +1170,12 @@ async function notifyDprSubmitted(rec) {
       }
     }];
     for (const w of entries) {
-      const photos = (w.generalPhotos || []).filter((p) => p?.url);
+      // Slack's image block REJECTS the entire message (invalid_blocks) if
+      // any image_url isn't a real http(s) link — a photo whose background
+      // upload (DprForm.tsx submits immediately, never waits on it) hasn't
+      // finished yet still carries its raw `data:` URL at this point, which
+      // silently killed the whole notification, not just that one photo.
+      const photos = (w.generalPhotos || []).filter((p) => p?.url && /^https?:\/\//.test(p.url));
       blocks.push({ type: "section", text: { type: "mrkdwn", text: `*${w.category}:*${w.qty ? ` ${w.qty} ${w.unit || ""}` : ""}` } });
       // Slack hard-caps blocks per message — cap per-category photos so a
       // multi-category DPR with lots of evidence photos can't blow past it.
