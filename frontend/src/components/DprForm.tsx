@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../context/AppContext";
-import { coll, myProjects } from "../shared/rules";
+import { byId, coll, myProjects } from "../shared/rules";
 import { buildEventOp } from "../shared/eventLog";
 import { makeTempId } from "../shared/helpers";
 import { WORK_CATEGORIES } from "../services/config";
 import type { DailyProgressReport, DprWorkEntry, ShiftType, Photo, WorkTarget, Op } from "../types";
 import PhotoGroupUploader from "./PhotoGroupUploader";
+import { uploadDataUrl } from "../shared/uploadPhoto";
 import SearchDropdown from "./SearchDropdown";
 import { ymd } from "../shared/dateRange";
 
@@ -106,6 +107,8 @@ const NO_PHOTOS: Photo[] = [];
 export default function DprForm({ isPublic, onDone, onDirtyChange }: { isPublic: boolean; onDone: (id: string) => void; onDirtyChange?: (dirty: boolean) => void }) {
   const { data, apply, toast, currentUserId, ensureHeavy } = useApp();
   useEffect(() => { if (!isPublic) ensureHeavy(["dpr"]); }, [isPublic, ensureHeavy]);
+  const dataRef = useRef(data);
+  useEffect(() => { dataRef.current = data; }, [data]);
   const projects = useMemo(
     () => (isPublic ? coll(data, "projects").filter((p) => p.active !== false) : myProjects(data, currentUserId)),
     [data, isPublic, currentUserId]
@@ -213,6 +216,36 @@ export default function DprForm({ isPublic, onDone, onDirtyChange }: { isPublic:
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [isDirty]);
 
+  const PHOTO_GROUPS = ["generalPhotos", "beforePhotos", "afterPhotos"] as const;
+
+  // Any photo still mid-upload (see PhotoGroupUploader's background
+  // upload) when Submit was pressed keeps uploading on its own — this just
+  // swaps the real Cloudinary URL into the ALREADY-SAVED record afterwards,
+  // so the record stops carrying a huge raw data URL for anyone who opens
+  // this report later. Never blocks or re-tries the submission itself.
+  async function patchPhotosInBackground(recId: string, workEntries: DprWorkEntry[]) {
+    for (const entry of workEntries) {
+      for (const group of PHOTO_GROUPS) {
+        const photos = entry[group];
+        for (const photo of photos) {
+          if (!photo.url.startsWith("data:")) continue;
+          const uploaded = await uploadDataUrl(photo.url, "dpr");
+          if (uploaded.localOnly) continue;
+          const latest = byId(coll(dataRef.current, "dpr"), recId);
+          if (!latest) continue;
+          const latestEntry = latest.workEntries.find((e) => e.category === entry.category);
+          if (!latestEntry) continue;
+          const idx = latestEntry[group].findIndex((p) => p.url === photo.url);
+          if (idx === -1) continue;
+          const nextGroupPhotos = [...latestEntry[group]];
+          nextGroupPhotos[idx] = uploaded;
+          const nextWorkEntries = latest.workEntries.map((e) => (e.category === entry.category ? { ...e, [group]: nextGroupPhotos } : e));
+          await apply([{ op: "upsert", coll: "dpr", rec: { ...latest, workEntries: nextWorkEntries } }]);
+        }
+      }
+    }
+  }
+
   async function submit() {
     if (!projectId) { toast("Pick a project"); return; }
     if (!resolvedVendor || !resolvedVendor.vendorName.trim()) { toast("Contractor name is required"); return; }
@@ -268,10 +301,18 @@ export default function DprForm({ isPublic, onDone, onDirtyChange }: { isPublic:
     // same confirmation as a real save, with nothing telling them it
     // hadn't actually reached the server yet. QualityInspection.tsx's own
     // save() already checks this; DprForm.tsx never did.
-    const synced = await apply(ops);
+    // apply() already shows the new report locally right away (optimistic
+    // update, before any network call) — NOT awaiting its network round
+    // trip here means Submit never sits waiting on a slow/weak site
+    // connection; apply()'s own offline-safe queue still guarantees nothing
+    // is lost, exactly like Drawing Requests' Stage 2 upload already works.
     setSaving(false);
-    toast(synced ? "Daily progress report submitted" : "Saved on this device — will finish submitting once you're back online");
     onDone(rec.id);
+    toast("Daily progress report submitted");
+    apply(ops).then((synced) => {
+      if (!synced) toast("Saved on this device — will finish submitting once you're back online");
+    });
+    patchPhotosInBackground(rec.id, workEntries);
   }
 
   return (
