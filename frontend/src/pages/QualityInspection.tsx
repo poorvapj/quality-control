@@ -1225,24 +1225,24 @@ function InspectionForm({
       }
     }
 
-    const synced = await apply(ops);
+    // apply() already shows the new inspection locally right away
+    // (optimistic update, before any network call) — NOT awaiting its
+    // network round trip here means Submit never sits "stuck" on a slow/cold
+    // backend; apply()'s own offline-safe queue still guarantees nothing is
+    // lost. Same no-wait pattern already used by DprForm.tsx's submit().
     setSaving(false);
-    for (const id of createdIds) patchQiPhotosInBackground(id, photos);
-    // apply() already showed its own "Offline — will save automatically"
-    // toast when it only got queued — showing a plain "recorded" message
-    // on top of that here would just overwrite it (toast() only ever
-    // shows the last call), making an unsaved-to-server submission look
-    // identical to a real one. Only claim success when it actually synced.
-    toast(
-      !synced
-        ? "Saved on this device — will finish submitting once you're back online"
-        : floorIds.length > 1
-          ? `Inspection recorded for ${floorIds.length} floors`
-          : raiseSnagNow ? `Inspection recorded · Snag ${displayId(lastSnagId)} raised`
-          : needsSnag ? "Inspection recorded · awaiting your team leader's approval before a snag is raised"
-          : "Inspection recorded"
-    );
     onClose();
+    toast(
+      floorIds.length > 1
+        ? `Inspection recorded for ${floorIds.length} floors`
+        : raiseSnagNow ? `Inspection recorded · Snag ${displayId(lastSnagId)} raised`
+        : needsSnag ? "Inspection recorded · awaiting your team leader's approval before a snag is raised"
+        : "Inspection recorded"
+    );
+    apply(ops).then((synced) => {
+      if (!synced) toast("Saved on this device — will finish submitting once you're back online");
+    });
+    for (const id of createdIds) patchQiPhotosInBackground(id, photos);
   }
 
   return (
