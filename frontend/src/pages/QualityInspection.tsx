@@ -15,6 +15,7 @@ import MobileFilterBar from "../components/MobileFilterBar";
 import { approvalFor, effectiveApproval } from "../shared/approval";
 import { ApprovalBadge, ApprovalActions, ApprovalReviewPanel, OverdueBadge } from "../components/ApprovalControls";
 import PhotoGroupUploader from "../components/PhotoGroupUploader";
+import { uploadDataUrl } from "../shared/uploadPhoto";
 import SidePanel from "../components/SidePanel";
 import StatTile from "../components/StatTile";
 import Card from "../ui/tw/Card";
@@ -786,6 +787,29 @@ function InspectionForm({
   toast: (msg: string) => void;
 }) {
   const { PHASE_GROUPS, PHASE_LOOKUP, QC_CHECKLISTS, WORK_TYPES, scopeOf, isFlatWise, requiresAreas, MULTI_FLOOR_WORK_TYPES, UNIT_FINAL_STAGES, LEGACY_PHASE_EQUIVALENT, phaseWorkType } = useChecklistDefs();
+  const dataRef = useRef(data);
+  useEffect(() => { dataRef.current = data; }, [data]);
+
+  // A photo still mid-upload (see PhotoGroupUploader's background upload)
+  // when Submit was pressed would otherwise sit forever as a raw data: URL
+  // in the saved record — bloating the document, breaking Slack's image
+  // block (invalid_blocks rejects the WHOLE message), and never showing a
+  // real photo on reopen. Finish it here, patching the ALREADY-SAVED record
+  // afterwards — same pattern as DprForm.tsx's patchPhotosInBackground.
+  async function patchQiPhotosInBackground(recId: string, recPhotos: Photo[]) {
+    for (const photo of recPhotos) {
+      if (!photo.url.startsWith("data:")) continue;
+      const uploaded = await uploadDataUrl(photo.url, "qc");
+      if (uploaded.localOnly) continue;
+      const latest = byId(coll(dataRef.current, "qualityInspections"), recId);
+      if (!latest) continue;
+      const idx = (latest.photos || []).findIndex((p: Photo) => p.url === photo.url);
+      if (idx === -1) continue;
+      const nextPhotos = [...latest.photos];
+      nextPhotos[idx] = uploaded;
+      await apply([{ op: "upsert", coll: "qualityInspections", rec: { ...latest, photos: nextPhotos } }]);
+    }
+  }
   const [projectId, setProjectId] = useState("");
   const [floorIds, setFloorIds] = useState<string[]>([]);
   const [unitId, setUnitId] = useState("");
@@ -1117,12 +1141,14 @@ function InspectionForm({
     const genId = (prefix: string) => makeTempId(prefix);
 
     const ops: any[] = [];
+    const createdIds: string[] = [];
     let lastId = "", lastSnagId: string | null = null;
     for (const fId of floorIds) {
       const f = byId(floors, fId);
       const id = genId("QI");
       const snagId = raiseSnagNow ? genId("SNG") : null;
       lastId = id; lastSnagId = snagId;
+      createdIds.push(id);
 
       // With several floors picked, the flat chosen above belongs to the
       // FIRST selected floor's unit list — match it on THIS floor by name
@@ -1201,6 +1227,7 @@ function InspectionForm({
 
     const synced = await apply(ops);
     setSaving(false);
+    for (const id of createdIds) patchQiPhotosInBackground(id, photos);
     // apply() already showed its own "Offline — will save automatically"
     // toast when it only got queued — showing a plain "recorded" message
     // on top of that here would just overwrite it (toast() only ever
