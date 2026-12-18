@@ -1303,7 +1303,18 @@ async function applyApprovalRules(op, session) {
       mongoDb.collection("users").find({}, { projection: { _id: 0, id: 1, name: 1, teamId: 1 } }).toArray(),
       mongoDb.collection("teams").find({}, { projection: { _id: 0, id: 1, leaderId: 1 } }).toArray()
     ]);
-    let approval = deriveApprovalOnCreate({ creatorId: session.userId, users, teams });
+    // Admin can submit a record "as" another user (Header.tsx's Switch
+    // Account — client-side only, no new login, so session.userId stays
+    // U-ADMIN). Route approval by who the record says actually did the
+    // work, not by Admin's own session, so it still reaches that person's
+    // real team leader instead of silently skipping approval (Admin has no
+    // leader). Only trusted when the session truly is Admin — for every
+    // other session the record's own author field already equals
+    // session.userId, so this changes nothing for ordinary submissions.
+    const creatorId = session.userId === ADMIN_USER_ID
+      ? (op.rec.inspectorUserId || op.rec.recordedByUserId || session.userId)
+      : session.userId;
+    let approval = deriveApprovalOnCreate({ creatorId, users, teams });
     // A re-inspection always needs a human decision before it can close the
     // original's Snag — Pass or Fail makes no difference. Without this, a
     // re-inspection created by someone who happens to need no approval (a
