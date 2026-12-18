@@ -671,8 +671,12 @@ async function notifyQualityInspectionSubmitted(rec) {
       + (rec.workType ? ` · ${rec.workType}` : "") + `\nResult: *${rec.result}* · Inspector: ${rec.inspectorName || "—"}`
       + (rec.remarks ? `\n> ${rec.remarks}` : "");
     const blocks = [{ type: "section", text: { type: "mrkdwn", text } }];
-    for (const p of (rec.photos || []).slice(0, 8)) { // Slack hard-caps blocks per message; 8 photos is already a lot for one inspection
-      if (p?.url) blocks.push({ type: "image", image_url: p.url, alt_text: "Inspection photo" });
+    // A photo picked just before Submit can still be mid-background-upload
+    // (raw data: URL) when this fires — Slack rejects the WHOLE message
+    // (invalid_blocks) if any image_url isn't a real http(s) link, so skip
+    // anything not yet uploaded instead of killing the notification.
+    for (const p of (rec.photos || []).filter((p) => p?.url && /^https?:\/\//.test(p.url)).slice(0, 8)) { // Slack hard-caps blocks per message; 8 photos is already a lot for one inspection
+      blocks.push({ type: "image", image_url: p.url, alt_text: "Inspection photo" });
     }
     const uid = await slackUserIdForEmail(QC_REPORT_NOTIFY_EMAIL);
     if (uid) await slackPostMessage(uid, text, blocks);
